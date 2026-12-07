@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#166534">
+  <meta name="description" content="Control de Gastos de Siembra: gestiona campañas independientes por lote y registra gastos incluso sin señal en campo.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Gastos Siembra">
+
+  <title>Control de Gastos de Siembra</title>
+
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./app.js" defer></script>
+</head>
+<body class="min-h-dvh antialiased">
+  <a href="#main-content" class="visually-hidden bg-green-800 text-white px-4 py-3 rounded-lg font-semibold focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50">
+    Saltar al contenido principal
+  </a>
+
+  <!-- Encabezado fijo superior -->
+  <header class="sticky top-0 z-30 bg-green-800 text-white shadow-sm">
+    <div class="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg class="w-5 h-5 text-green-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22v-9" />
+            <path d="M12 13c-4 0-7-2.5-7-6.5 3.5 0 6.5 1.8 7 6.5Z" />
+            <path d="M12 11c0-4.2 2.8-6.5 7-6.5 0 4-3 6.5-7 6.5Z" />
+            <path d="M6 22h12" />
+          </svg>
+        </span>
+        <div class="min-w-0">
+          <p class="font-bold text-base leading-tight truncate">Control de Gastos de Siembra</p>
+          <p class="text-xs text-green-100 truncate">Gestión agrícola por lote</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="network-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-green-900/70 text-green-100 border border-white/15">
+          <span id="network-dot" class="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true"></span>
+          <span id="network-label">En línea</span>
+        </span>
+        <button id="btn-sync-header" type="button" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/30 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors" aria-label="Actualizar y sincronizar datos">
+          <svg id="sync-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          <span class="hidden sm:inline">Sincronizar</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="max-w-xl mx-auto px-4 pt-4 main-bottom-space space-y-5">
+    <!-- Banner de cola pendiente sin conexión -->
+    <div id="pending-banner" hidden class="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex items-center justify-between gap-3">
+      <div class="flex items-start gap-2.5 min-w-0">
+        <svg class="w-5 h-5 text-amber-700 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 8v4" />
+          <path d="M12 16h.01" />
+        </svg>
+        <div class="text-sm text-amber-950">
+          <p id="pending-banner-title" class="font-semibold">Cambios guardados sin conexión</p>
+          <p id="pending-banner-desc" class="text-xs text-amber-800">Se enviarán automáticamente al recuperar señal.</p>
+        </div>
+      </div>
+      <button id="btn-sync-banner" type="button" class="shrink-0 px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold">
+        Sincronizar
+      </button>
+    </div>
+
+    <!-- Banner de error / advertencia de base de datos -->
+    <div id="error-banner" hidden role="alert" class="rounded-xl border border-red-300 bg-red-50 p-3.5 flex items-start justify-between gap-3">
+      <div class="text-sm text-red-900">
+        <p class="font-semibold">Aviso de conexión</p>
+        <p id="error-banner-text" class="text-xs mt-0.5"></p>
+      </div>
+      <button id="btn-dismiss-error" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-800 hover:bg-red-100">
+        Cerrar
+      </button>
+    </div>
+
+    <!-- ==================== PANTALLA 1: INICIO / REGISTRAR ==================== -->
+    <section id="view-inicio" aria-labelledby="heading-inicio" class="space-y-5">
+      <div class="flex items-baseline justify-between gap-2">
+        <h1 id="heading-inicio" tabindex="-1" class="text-xl font-bold text-gray-900">Inicio y Registro</h1>
+        <p id="last-sync-text" class="text-xs text-gray-500">Cargando...</p>
+      </div>
+
+      <!-- Tarjeta: Inversión Activa Total -->
+      <article class="rounded-2xl bg-gradient-to-br from-green-800 to-green-900 text-white p-5 shadow-md">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs uppercase tracking-wider font-semibold text-green-200">Inversión Activa Total</p>
+            <p id="total-inversion-activa" class="text-3xl font-extrabold tabular-nums mt-1">S/ 0.00</p>
+          </div>
+          <span id="badge-lotes-activos" class="px-2.5 py-1 rounded-full bg-white/15 text-green-50 text-xs font-semibold tabular-nums">
+            0 de 3 lotes activos
+          </span>
+        </div>
+        <p id="total-inversion-sub" class="text-xs text-green-100 mt-2">
+          Suma acumulada de todas las siembras actualmente en curso.
+        </p>
+      </article>
+
+      <!-- Estado independiente de Lote 1, Lote 2 y Lote 3 -->
+      <section aria-labelledby="heading-lotes" class="space-y-3">
+        <h2 id="heading-lotes" class="text-base font-bold text-gray-900">Estado por Lote</h2>
+        <div id="lotes-cards" class="grid grid-cols-1 gap-3"></div>
+      </section>
+
+      <!-- Formulario táctil rápido para registrar gasto -->
+      <section aria-labelledby="heading-registrar" class="rounded-2xl bg-white border border-stone-200 p-4 sm:p-5 shadow-sm space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 id="heading-registrar" class="text-base font-bold text-gray-900">Registrar Gasto</h2>
+          <span class="text-xs text-gray-500">Solo lotes con siembra activa</span>
+        </div>
+
+        <div id="no-active-lotes-notice" hidden class="rounded-xl bg-stone-50 border border-dashed border-stone-300 p-4 text-center space-y-1.5">
+          <p class="text-sm font-semibold text-gray-800">No hay siembras activas</p>
+          <p class="text-xs text-gray-600">Inicia una siembra en Lote 1, Lote 2 o Lote 3 arriba para poder registrar gastos.</p>
+        </div>
+
+        <form id="expense-form" novalidate class="space-y-4">
+          <fieldset class="space-y-2">
+            <legend class="text-sm font-semibold text-gray-800">
+              Lote <span aria-hidden="true" class="text-red-600">*</span>
+            </legend>
+            <div id="expense-lote-options" class="grid grid-cols-3 gap-2"></div>
+            <div id="lote-error" class="error-msg" role="status">
+              <span role="img" aria-label="Error">⚠️</span> Selecciona un lote con siembra activa.
+            </div>
+          </fieldset>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Monto -->
+            <div>
+              <label for="gasto-monto" class="block text-sm font-semibold text-gray-800 mb-1">
+                Monto (S/) <span aria-hidden="true" class="text-red-600">*</span>
+              </label>
+              <span id="monto-hint" class="block text-xs text-gray-500 mb-1.5">Ingresa el valor (ej. 1250 o 450.50)</span>
+              <input
+                id="gasto-monto"
+                name="monto"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="0.00"
+                required
+                aria-describedby="monto-hint"
+                data-error="monto-error"
+                class="w-full rounded-xl border border-gray-400 bg-white px-3.5 py-2.5 text-lg font-bold tabular-nums text-gray-900 placeholder:text-gray-400"
+              >
+              <div id="monto-error" class="error-msg">
+                <span role="img" aria-label="Error">⚠️</span> Ingresa un monto válido mayor a 0.
+              </div>
+            </div>
+
+            <!-- Fecha -->
+            <div>
+              <label for="gasto-fecha" class="block text-sm font-semibold text-gray-800 mb-1">
+                Fecha <span aria-hidden="true" class="text-red-600">*</span>
+              </label>
+              <span id="fecha-hint" class="block text-xs text-gray-500 mb-1.5">Por defecto la fecha de hoy</span>
+              <input
+                id="gasto-fecha"
+                name="fecha"
+                type="date"
+                required
+                aria-describedby="fecha-hint"
+                data-error="fecha-error"
+                class="w-full rounded-xl border border-gray-400 bg-white px-3.5 py-2.5 text-base text-gray-900"
+              >
+              <div id="fecha-error" class="error-msg">
+                <span role="img" aria-label="Error">⚠️</span> Selecciona una fecha válida.
+              </div>
+            </div>
+          </div>
+
+          <!-- Concepto con botones rápidos -->
+          <div>
+            <label for="gasto-concepto" class="block text-sm font-semibold text-gray-800 mb-1">
+              Concepto <span aria-hidden="true" class="text-red-600">*</span>
+            </label>
+            <span id="concepto-hint" class="block text-xs text-gray-500 mb-2">Toca una opción rápida o escribe el detalle</span>
+
+            <div class="flex flex-wrap gap-2 mb-2.5" role="group" aria-label="Conceptos rápidos">
+              <button type="button" class="concept-chip px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 text-sm font-semibold text-gray-800 hover:bg-green-50 hover:border-green-600 transition-colors" data-concept="Fertilizante" aria-pressed="false">Fertilizante</button>
+              <button type="button" class="concept-chip px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 text-sm font-semibold text-gray-800 hover:bg-green-50 hover:border-green-600 transition-colors" data-concept="Químicos" aria-pressed="false">Químicos</button>
+              <button type="button" class="concept-chip px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 text-sm font-semibold text-gray-800 hover:bg-green-50 hover:border-green-600 transition-colors" data-concept="Jornal" aria-pressed="false">Jornal</button>
+              <button type="button" class="concept-chip px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 text-sm font-semibold text-gray-800 hover:bg-green-50 hover:border-green-600 transition-colors" data-concept="Semilla" aria-pressed="false">Semilla</button>
+              <button type="button" class="concept-chip px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 text-sm font-semibold text-gray-800 hover:bg-green-50 hover:border-green-600 transition-colors" data-concept="Riego" aria-pressed="false">Riego</button>
+            </div>
+
+            <input
+              id="gasto-concepto"
+              name="concepto"
+              type="text"
+              maxlength="120"
+              enterkeyhint="done"
+              placeholder="Ej. Fertilizante foliar, jornal de limpia..."
+              required
+              aria-describedby="concepto-hint"
+              data-error="concepto-error"
+              class="w-full rounded-xl border border-gray-400 bg-white px-3.5 py-2.5 text-base text-gray-900 placeholder:text-gray-400"
+            >
+            <div id="concepto-error" class="error-msg">
+              <span role="img" aria-label="Error">⚠️</span> Indica el concepto del gasto.
+            </div>
+          </div>
+
+          <button
+            id="btn-submit-gasto"
+            type="submit"
+            class="w-full rounded-xl bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:opacity-60 text-white font-bold text-base px-4 py-3 shadow-sm transition-colors"
+          >
+            Guardar Gasto
+          </button>
+        </form>
+      </section>
+
+      <!-- Lista de últimos gastos registrados en las siembras activas -->
+      <section aria-labelledby="heading-ultimos-gastos" class="space-y-3">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 id="heading-ultimos-gastos" class="text-base font-bold text-gray-900">Últimos Gastos (Siembras Activas)</h2>
+          <span id="active-gastos-count" class="text-xs font-semibold text-gray-500 tabular-nums">0 registros</span>
+        </div>
+        <ul id="recent-expenses-list" class="space-y-2.5"></ul>
+      </section>
+    </section>
+
+    <!-- ==================== PANTALLA 2: HISTORIAL Y CONSULTAS ==================== -->
+    <section id="view-historial" hidden aria-labelledby="heading-historial" class="space-y-5">
+      <div class="flex items-baseline justify-between gap-2">
+        <h1 id="heading-historial" tabindex="-1" class="text-xl font-bold text-gray-900">Historial y Consultas</h1>
+        <span id="history-count" class="text-xs font-semibold text-gray-600 tabular-nums">0 siembras</span>
+      </div>
+
+      <!-- Filtros -->
+      <search class="rounded-2xl bg-white border border-stone-200 p-4 shadow-sm space-y-4">
+        <fieldset class="space-y-2">
+          <legend class="text-xs font-bold uppercase tracking-wider text-gray-600">Filtrar por Lote</legend>
+          <div id="filter-lote-group" class="grid grid-cols-4 gap-2"></div>
+        </fieldset>
+
+        <fieldset class="space-y-2">
+          <legend class="text-xs font-bold uppercase tracking-wider text-gray-600">Filtrar por Estado</legend>
+          <div id="filter-estado-group" class="grid grid-cols-3 gap-2"></div>
+        </fieldset>
+      </search>
+
+      <!-- Total filtrado -->
+      <article class="rounded-2xl bg-white border border-stone-200 p-4 shadow-sm flex items-center justify-between gap-3">
+        <div>
+          <p class="text-xs font-semibold uppercase tracking-wider text-gray-500">Total Invertido (Filtro)</p>
+          <p id="history-total-amount" class="text-2xl font-extrabold text-green-800 tabular-nums mt-0.5">S/ 0.00</p>
+        </div>
+        <div class="text-right">
+          <p class="text-xs text-gray-500">Siembras mostradas</p>
+          <p id="history-siembras-total" class="text-lg font-bold text-gray-900 tabular-nums">0</p>
+        </div>
+      </article>
+
+      <!-- Listado de siembras -->
+      <section aria-labelledby="heading-lista-siembras" class="space-y-3">
+        <h2 id="heading-lista-siembras" class="text-base font-bold text-gray-900">Siembras Registradas</h2>
+        <ul id="history-siembras-list" class="space-y-3"></ul>
+      </section>
+    </section>
+  </main>
+
+  <!-- Toast de notificaciones visuales -->
+  <div id="toast" hidden role="status" aria-live="polite" class="fixed left-1/2 -translate-x-1/2 bottom-20 z-40 max-w-sm w-[calc(100%-2rem)] rounded-xl bg-gray-900 text-white px-4 py-3 text-sm font-medium shadow-lg text-center"></div>
+
+  <!-- Navegación inferior tipo App Móvil -->
+  <nav aria-label="Navegación principal" class="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-stone-200 shadow-[0_-4px_12px_rgba(0,0,0,0.05)] safe-bottom-nav">
+    <div class="max-w-xl mx-auto grid grid-cols-2">
+      <button
+        id="nav-btn-inicio"
+        type="button"
+        aria-current="page"
+        class="flex flex-col items-center justify-center gap-1 py-2 px-3 text-xs font-bold text-green-800 border-t-2 border-green-700 bg-green-50/50"
+      >
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 5v14" />
+          <path d="M5 12h14" />
+        </svg>
+        <span>Inicio / Registrar</span>
+      </button>
+
+      <button
+        id="nav-btn-historial"
+        type="button"
+        class="flex flex-col items-center justify-center gap-1 py-2 px-3 text-xs font-semibold text-gray-600 border-t-2 border-transparent hover:text-gray-900"
+      >
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+        <span>Historial y Consultas</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Modal: Iniciar Siembra -->
+  <dialog id="dialog-iniciar" closedby="any" aria-labelledby="dialog-iniciar-title">
+    <div class="p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="dialog-iniciar-title" class="text-lg font-bold text-gray-900">Iniciar Siembra</h1>
+          <p id="dialog-iniciar-lote-label" class="text-sm font-semibold text-green-800 mt-0.5"></p>
+        </div>
+        <button id="btn-x-iniciar" type="button" aria-label="Cerrar ventana" class="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 flex items-center justify-center">
+          <span aria-hidden="true" class="text-xl leading-none">&times;</span>
+        </button>
+      </div>
+
+      <form id="form-iniciar-siembra" novalidate class="space-y-4">
+        <input type="hidden" id="iniciar-lote" name="lote">
+
+        <div>
+          <label for="iniciar-campana" class="block text-sm font-semibold text-gray-800 mb-1">
+            Nombre de la campaña <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          <span id="iniciar-campana-hint" class="block text-xs text-gray-500 mb-1.5">Ej. Maíz Primavera 2026 o Tomate Ciclo 1</span>
+          <input
+            id="iniciar-campana"
+            name="campana"
+            type="text"
+            required
+            autofocus
+            maxlength="80"
+            enterkeyhint="next"
+            aria-describedby="iniciar-campana-hint"
+            data-error="iniciar-campana-error"
+            placeholder="Nombre de la campaña"
+            class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+          >
+          <div id="iniciar-campana-error" class="error-msg">
+            <span role="img" aria-label="Error">⚠️</span> Escribe el nombre de la campaña.
+          </div>
+        </div>
+
+        <div>
+          <label for="iniciar-fecha" class="block text-sm font-semibold text-gray-800 mb-1">
+            Fecha de inicio <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          <input
+            id="iniciar-fecha"
+            name="fecha_inicio"
+            type="date"
+            required
+            data-error="iniciar-fecha-error"
+            class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+          >
+          <div id="iniciar-fecha-error" class="error-msg">
+            <span role="img" aria-label="Error">⚠️</span> Selecciona la fecha de inicio.
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button id="btn-cancelar-iniciar" type="button" class="px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 font-semibold text-sm hover:bg-gray-50">
+            Cancelar
+          </button>
+          <button id="btn-confirmar-iniciar" type="submit" class="px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-sm disabled:opacity-60">
+            Iniciar Siembra
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Modal: Cerrar Siembra -->
+  <dialog id="dialog-cerrar" closedby="any" aria-labelledby="dialog-cerrar-title">
+    <div class="p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="dialog-cerrar-title" class="text-lg font-bold text-gray-900">Cerrar Siembra</h1>
+          <p class="text-xs text-gray-600 mt-0.5">Los gastos permanecerán guardados en el historial.</p>
+        </div>
+        <button id="btn-x-cerrar" type="button" aria-label="Cerrar ventana" class="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 flex items-center justify-center">
+          <span aria-hidden="true" class="text-xl leading-none">&times;</span>
+        </button>
+      </div>
+
+      <div class="rounded-xl bg-stone-50 border border-stone-200 p-3.5 space-y-1 text-sm">
+        <p class="font-bold text-gray-900" id="cerrar-resumen-titulo"></p>
+        <p class="text-xs text-gray-600" id="cerrar-resumen-inicio"></p>
+        <p class="text-sm font-bold text-green-800 tabular-nums pt-1" id="cerrar-resumen-total"></p>
+      </div>
+
+      <form id="form-cerrar-siembra" novalidate class="space-y-4">
+        <input type="hidden" id="cerrar-siembra-id" name="siembra_id">
+
+        <div>
+          <label for="cerrar-fecha" class="block text-sm font-semibold text-gray-800 mb-1">
+            Fecha de cierre <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          <input
+            id="cerrar-fecha"
+            name="fecha_cierre"
+            type="date"
+            required
+            autofocus
+            data-error="cerrar-fecha-error"
+            class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+          >
+          <div id="cerrar-fecha-error" class="error-msg">
+            <span role="img" aria-label="Error">⚠️</span> Selecciona una fecha de cierre igual o posterior al inicio.
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button id="btn-cancelar-cerrar" type="button" class="px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 font-semibold text-sm hover:bg-gray-50">
+            Cancelar
+          </button>
+          <button id="btn-confirmar-cerrar" type="submit" class="px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold text-sm disabled:opacity-60">
+            Confirmar Cierre
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+</body>
+</html>
