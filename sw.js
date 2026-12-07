@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gastos-siembra-v3';
+const CACHE_NAME = 'gastos-siembra-v4';
 
 const APP_SHELL_URLS = [
   './',

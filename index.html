@@ -12,9 +12,9 @@
   <title>Control de Gastos de Siembra</title>
 
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -370,6 +370,161 @@
           </button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <!-- Modal: Renombrar Lote -->
+  <dialog id="dialog-editar-lote" closedby="any" aria-labelledby="dialog-editar-lote-title">
+    <div class="p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="dialog-editar-lote-title" class="text-lg font-bold text-gray-900">Renombrar Lote</h1>
+          <p class="text-xs text-gray-600 mt-0.5">Se actualizará también en sus siembras y gastos registrados.</p>
+        </div>
+        <button id="btn-x-editar-lote" type="button" aria-label="Cerrar ventana" class="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 flex items-center justify-center">
+          <span aria-hidden="true" class="text-xl leading-none">&times;</span>
+        </button>
+      </div>
+
+      <form id="form-editar-lote" novalidate class="space-y-4">
+        <input type="hidden" id="editar-lote-actual" name="lote_actual">
+        <div>
+          <label for="editar-lote-nuevo" class="block text-sm font-semibold text-gray-800 mb-1">
+            Nuevo nombre del lote <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          <input
+            id="editar-lote-nuevo"
+            name="lote_nuevo"
+            type="text"
+            required
+            autofocus
+            maxlength="40"
+            enterkeyhint="done"
+            data-error="editar-lote-error"
+            class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+          >
+          <div id="editar-lote-error" class="error-msg">
+            <span role="img" aria-label="Error">⚠️</span> <span id="editar-lote-error-text">Ingresa un nombre válido y que no esté duplicado.</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button id="btn-cancelar-editar-lote" type="button" class="px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 font-semibold text-sm hover:bg-gray-50">
+            Cancelar
+          </button>
+          <button id="btn-confirmar-editar-lote" type="submit" class="px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-sm disabled:opacity-60">
+            Guardar Nombre
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Modal: Editar Gasto -->
+  <dialog id="dialog-editar-gasto" closedby="any" aria-labelledby="dialog-editar-gasto-title">
+    <div class="p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="dialog-editar-gasto-title" class="text-lg font-bold text-gray-900">Editar Gasto</h1>
+          <p id="editar-gasto-sub" class="text-xs font-semibold text-green-800 mt-0.5"></p>
+        </div>
+        <button id="btn-x-editar-gasto" type="button" aria-label="Cerrar ventana" class="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 flex items-center justify-center">
+          <span aria-hidden="true" class="text-xl leading-none">&times;</span>
+        </button>
+      </div>
+
+      <form id="form-editar-gasto" novalidate class="space-y-4">
+        <input type="hidden" id="editar-gasto-id" name="gasto_id">
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="editar-gasto-monto" class="block text-sm font-semibold text-gray-800 mb-1">
+              Monto (S/) <span aria-hidden="true" class="text-red-600">*</span>
+            </label>
+            <input
+              id="editar-gasto-monto"
+              name="monto"
+              type="text"
+              inputmode="decimal"
+              required
+              autofocus
+              data-error="editar-gasto-monto-error"
+              class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-lg font-bold tabular-nums text-gray-900"
+            >
+            <div id="editar-gasto-monto-error" class="error-msg">
+              <span role="img" aria-label="Error">⚠️</span> Ingresa un monto válido mayor a 0.
+            </div>
+          </div>
+
+          <div>
+            <label for="editar-gasto-fecha" class="block text-sm font-semibold text-gray-800 mb-1">
+              Fecha <span aria-hidden="true" class="text-red-600">*</span>
+            </label>
+            <input
+              id="editar-gasto-fecha"
+              name="fecha"
+              type="date"
+              required
+              data-error="editar-gasto-fecha-error"
+              class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+            >
+            <div id="editar-gasto-fecha-error" class="error-msg">
+              <span role="img" aria-label="Error">⚠️</span> Selecciona una fecha válida.
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label for="editar-gasto-concepto" class="block text-sm font-semibold text-gray-800 mb-1">
+            Concepto <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          <input
+            id="editar-gasto-concepto"
+            name="concepto"
+            type="text"
+            maxlength="120"
+            required
+            data-error="editar-gasto-concepto-error"
+            class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+          >
+          <div id="editar-gasto-concepto-error" class="error-msg">
+            <span role="img" aria-label="Error">⚠️</span> Indica el concepto del gasto.
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button id="btn-cancelar-editar-gasto" type="button" class="px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 font-semibold text-sm hover:bg-gray-50">
+            Cancelar
+          </button>
+          <button id="btn-confirmar-editar-gasto" type="submit" class="px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-sm disabled:opacity-60">
+            Guardar Cambios
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Modal: Confirmar Eliminación (Gasto o Lote) -->
+  <dialog id="dialog-confirmar-eliminar" closedby="any" aria-labelledby="dialog-eliminar-title">
+    <div class="p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="dialog-eliminar-title" class="text-lg font-bold text-gray-900">Confirmar Eliminación</h1>
+          <p id="dialog-eliminar-desc" class="text-sm text-gray-600 mt-1"></p>
+        </div>
+        <button id="btn-x-eliminar" type="button" aria-label="Cerrar ventana" class="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 flex items-center justify-center">
+          <span aria-hidden="true" class="text-xl leading-none">&times;</span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-end gap-2.5 pt-2">
+        <button id="btn-cancelar-eliminar" type="button" class="px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 font-semibold text-sm hover:bg-gray-50">
+          Cancelar
+        </button>
+        <button id="btn-confirmar-eliminar" type="button" class="px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold text-sm disabled:opacity-60">
+          Eliminar
+        </button>
+      </div>
     </div>
   </dialog>
 

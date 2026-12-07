@@ -1,11 +1,12 @@
 // ==================== CONFIGURACIÓN DE SUPABASE ====================
-const SUPABASE_URL = 'https://shfxzpcdgnjtgmhebvhz.supabase.co';
+const SUPABASE_URL = '[https://shfxzpcdgnjtgmhebvhz.supabase.co](https://shfxzpcdgnjtgmhebvhz.supabase.co)';
 const SUPABASE_KEY = 'sb_publishable_8a4vIO8hYEggldpp-aYJAQ_bPEUSVIO';
 
-const BASE_LOTES = ['Lote 1', 'Lote 2', 'Lote 3'];
+const DEFAULT_BASE_LOTES = ['Lote 1', 'Lote 2', 'Lote 3'];
 const STORAGE_CACHE_KEY = 'cgs_cache_v1';
 const STORAGE_QUEUE_KEY = 'cgs_queue_v1';
 const STORAGE_CUSTOM_LOTES_KEY = 'cgs_custom_lotes_v1';
+const STORAGE_HIDDEN_LOTES_KEY = 'cgs_hidden_lotes_v1';
 
 const supabaseClient = window.supabase
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
@@ -17,6 +18,7 @@ const state = {
   gastos: [],
   queue: [],
   customLotes: [],
+  hiddenBaseLotes: [],
   lastSyncAt: null,
   activeTab: 'inicio',
   selectedLoteForExpense: '',
@@ -93,6 +95,7 @@ function isNetworkError(err) {
 // ==================== GESTIÓN DINÁMICA DE LOTES ====================
 function getAllLotes() {
   const seenLower = new Set();
+  const hiddenLower = new Set(state.hiddenBaseLotes.map((l) => l.toLowerCase()));
   const result = [];
 
   const addUnique = (name) => {
@@ -105,7 +108,11 @@ function getAllLotes() {
     result.push(clean);
   };
 
-  BASE_LOTES.forEach(addUnique);
+  DEFAULT_BASE_LOTES.forEach((base) => {
+    if (!hiddenLower.has(base.toLowerCase())) {
+      addUnique(base);
+    }
+  });
   state.customLotes.forEach(addUnique);
   state.siembras.forEach((s) => addUnique(s.lote));
 
@@ -124,8 +131,15 @@ function addCustomLote(rawName) {
     throw new Error(`Ya existe un lote llamado "${cleanName}".`);
   }
 
-  state.customLotes = [...state.customLotes, cleanName];
-  saveCustomLotesToLocal();
+  state.hiddenBaseLotes = state.hiddenBaseLotes.filter(
+    (l) => l.toLowerCase() !== cleanName.toLowerCase()
+  );
+  saveHiddenLotesToLocal();
+
+  if (!DEFAULT_BASE_LOTES.some((b) => b.toLowerCase() === cleanName.toLowerCase())) {
+    state.customLotes = [...state.customLotes, cleanName];
+    saveCustomLotesToLocal();
+  }
   return cleanName;
 }
 
@@ -165,6 +179,18 @@ function loadLocalStorage() {
   } catch {
     state.customLotes = [];
   }
+
+  try {
+    const rawHiddenLotes = localStorage.getItem(STORAGE_HIDDEN_LOTES_KEY);
+    if (rawHiddenLotes) {
+      const parsedHidden = JSON.parse(rawHiddenLotes);
+      state.hiddenBaseLotes = Array.isArray(parsedHidden)
+        ? parsedHidden.filter((l) => typeof l === 'string' && l.trim() !== '')
+        : [];
+    }
+  } catch {
+    state.hiddenBaseLotes = [];
+  }
 }
 
 function saveCacheToLocal() {
@@ -198,9 +224,21 @@ function saveCustomLotesToLocal() {
   }
 }
 
+function saveHiddenLotesToLocal() {
+  try {
+    localStorage.setItem(STORAGE_HIDDEN_LOTES_KEY, JSON.stringify(state.hiddenBaseLotes));
+  } catch {
+    // Ignorar cuota excedida
+  }
+}
+
 // ==================== SELECTORES DE NEGOCIO ====================
 function getActiveSiembraForLote(lote) {
   return state.siembras.find((s) => s.lote === lote && s.estado === 'Activa') || null;
+}
+
+function getSiembrasForLote(lote) {
+  return state.siembras.filter((s) => s.lote === lote);
 }
 
 function getExpensesForSiembra(siembraId) {
@@ -477,7 +515,7 @@ function updateConnectivityUI() {
 async function flushOfflineQueue() {
   if (!supabaseClient || !navigator.onLine || state.queue.length === 0) return { synced: 0 };
 
-  const tempSiembraIdMap = new Map();
+  const tempIdMap = new Map();
   let syncedCount = 0;
 
   while (state.queue.length > 0) {
@@ -504,7 +542,7 @@ async function flushOfflineQueue() {
       }
 
       if (item.tempId && data?.id != null) {
-        tempSiembraIdMap.set(String(item.tempId), data.id);
+        tempIdMap.set(String(item.tempId), data.id);
         state.gastos.forEach((g) => {
           if (String(g.siembra_id) === String(item.tempId)) {
             g.siembra_id = data.id;
@@ -517,7 +555,7 @@ async function flushOfflineQueue() {
         });
       }
     } else if (item.type === 'CLOSE_SIEMBRA') {
-      const resolvedId = tempSiembraIdMap.get(String(item.payload.siembra_id)) ?? item.payload.siembra_id;
+      const resolvedId = tempIdMap.get(String(item.payload.siembra_id)) ?? item.payload.siembra_id;
       const { error } = await supabaseClient
         .from('siembras')
         .update({
@@ -532,21 +570,80 @@ async function flushOfflineQueue() {
       }
     } else if (item.type === 'ADD_GASTO') {
       const resolvedSiembraId =
-        tempSiembraIdMap.get(String(item.payload.siembra_id)) ?? item.payload.siembra_id;
+        tempIdMap.get(String(item.payload.siembra_id)) ?? item.payload.siembra_id;
 
-      const { error } = await supabaseClient.from('gastos').insert([
-        {
-          siembra_id: resolvedSiembraId,
-          lote: item.payload.lote,
-          fecha: item.payload.fecha,
-          concepto: item.payload.concepto,
-          monto: item.payload.monto
-        }
-      ]);
+      const { data, error } = await supabaseClient
+        .from('gastos')
+        .insert([
+          {
+            siembra_id: resolvedSiembraId,
+            lote: item.payload.lote,
+            fecha: item.payload.fecha,
+            concepto: item.payload.concepto,
+            monto: item.payload.monto
+          }
+        ])
+        .select()
+        .single();
 
       if (error) {
         if (isNetworkError(error)) throw error;
         throw new Error(`Error al sincronizar gasto (${item.payload.concepto}): ${error.message}`);
+      }
+
+      if (item.tempId && data?.id != null) {
+        tempIdMap.set(String(item.tempId), data.id);
+        state.queue.forEach((queued) => {
+          if (queued.payload && String(queued.payload.id) === String(item.tempId)) {
+            queued.payload.id = data.id;
+          }
+        });
+      }
+    } else if (item.type === 'UPDATE_GASTO') {
+      const resolvedGastoId = tempIdMap.get(String(item.payload.id)) ?? item.payload.id;
+      const { error } = await supabaseClient
+        .from('gastos')
+        .update({
+          fecha: item.payload.fecha,
+          concepto: item.payload.concepto,
+          monto: item.payload.monto
+        })
+        .eq('id', resolvedGastoId);
+
+      if (error) {
+        if (isNetworkError(error)) throw error;
+        throw new Error(`Error al sincronizar edición de gasto: ${error.message}`);
+      }
+    } else if (item.type === 'DELETE_GASTO') {
+      const resolvedGastoId = tempIdMap.get(String(item.payload.id)) ?? item.payload.id;
+      const { error } = await supabaseClient
+        .from('gastos')
+        .delete()
+        .eq('id', resolvedGastoId);
+
+      if (error) {
+        if (isNetworkError(error)) throw error;
+        throw new Error(`Error al sincronizar eliminación de gasto: ${error.message}`);
+      }
+    } else if (item.type === 'RENAME_LOTE') {
+      const [resS, resG] = await Promise.all([
+        supabaseClient
+          .from('siembras')
+          .update({ lote: item.payload.newLote })
+          .eq('lote', item.payload.oldLote),
+        supabaseClient
+          .from('gastos')
+          .update({ lote: item.payload.newLote })
+          .eq('lote', item.payload.oldLote)
+      ]);
+
+      if (resS.error) {
+        if (isNetworkError(resS.error)) throw resS.error;
+        throw new Error(`Error al renombrar lote en siembras: ${resS.error.message}`);
+      }
+      if (resG.error) {
+        if (isNetworkError(resG.error)) throw resG.error;
+        throw new Error(`Error al renombrar lote en gastos: ${resG.error.message}`);
       }
     }
 
@@ -559,8 +656,8 @@ async function flushOfflineQueue() {
 }
 
 function mergePendingIntoState(serverSiembras, serverGastos) {
-  const mergedSiembras = [...serverSiembras];
-  const mergedGastos = [...serverGastos];
+  let mergedSiembras = [...serverSiembras];
+  let mergedGastos = [...serverGastos];
 
   for (const item of state.queue) {
     if (item.type === 'START_SIEMBRA') {
@@ -574,15 +671,11 @@ function mergePendingIntoState(serverSiembras, serverGastos) {
         pendingSync: true
       });
     } else if (item.type === 'CLOSE_SIEMBRA') {
-      const idx = mergedSiembras.findIndex((s) => String(s.id) === String(item.payload.siembra_id));
-      if (idx !== -1) {
-        mergedSiembras[idx] = {
-          ...mergedSiembras[idx],
-          fecha_cierre: item.payload.fecha_cierre,
-          estado: 'Cerrada',
-          pendingSync: true
-        };
-      }
+      mergedSiembras = mergedSiembras.map((s) =>
+        String(s.id) === String(item.payload.siembra_id)
+          ? { ...s, fecha_cierre: item.payload.fecha_cierre, estado: 'Cerrada', pendingSync: true }
+          : s
+      );
     } else if (item.type === 'ADD_GASTO') {
       mergedGastos.unshift({
         id: item.tempId,
@@ -593,6 +686,27 @@ function mergePendingIntoState(serverSiembras, serverGastos) {
         monto: item.payload.monto,
         pendingSync: true
       });
+    } else if (item.type === 'UPDATE_GASTO') {
+      mergedGastos = mergedGastos.map((g) =>
+        String(g.id) === String(item.payload.id)
+          ? {
+              ...g,
+              fecha: item.payload.fecha,
+              concepto: item.payload.concepto,
+              monto: item.payload.monto,
+              pendingSync: true
+            }
+          : g
+      );
+    } else if (item.type === 'DELETE_GASTO') {
+      mergedGastos = mergedGastos.filter((g) => String(g.id) !== String(item.payload.id));
+    } else if (item.type === 'RENAME_LOTE') {
+      mergedSiembras = mergedSiembras.map((s) =>
+        s.lote === item.payload.oldLote ? { ...s, lote: item.payload.newLote } : s
+      );
+      mergedGastos = mergedGastos.map((g) =>
+        g.lote === item.payload.oldLote ? { ...g, lote: item.payload.newLote } : g
+      );
     }
   }
 
@@ -698,7 +812,6 @@ async function iniciarSiembra({ lote, campana, fecha_inicio }) {
     }
   }
 
-  // Modo sin conexión: encolar y actualizar optimísticamente
   const tempId = generateTempId('siembra');
   const localRecord = {
     id: tempId,
@@ -727,7 +840,7 @@ async function cerrarSiembra({ siembraId, fecha_cierre }) {
   const target = state.siembras.find((s) => String(s.id) === String(siembraId));
   if (!target) throw new Error('No se encontró la siembra seleccionada.');
 
-  const isTemp = String(siembraId).startsWith('temp_');
+  const isTemp = String(siembraId).startsWith('siembra_');
 
   if (supabaseClient && navigator.onLine && !isTemp) {
     try {
@@ -773,7 +886,7 @@ async function registrarGasto({ lote, fecha, concepto, monto }) {
     throw new Error(`El lote "${lote}" no tiene una siembra activa.`);
   }
 
-  const isTempSiembra = String(activeSiembra.id).startsWith('temp_');
+  const isTempSiembra = String(activeSiembra.id).startsWith('siembra_');
 
   if (supabaseClient && navigator.onLine && !isTempSiembra) {
     try {
@@ -802,7 +915,6 @@ async function registrarGasto({ lote, fecha, concepto, monto }) {
     }
   }
 
-  // Encolar en modo offline
   const tempId = generateTempId('gasto');
   const localGasto = {
     id: tempId,
@@ -833,6 +945,180 @@ async function registrarGasto({ lote, fecha, concepto, monto }) {
   return { offline: true };
 }
 
+async function editarGasto({ id, fecha, concepto, monto }) {
+  const target = state.gastos.find((g) => String(g.id) === String(id));
+  if (!target) throw new Error('No se encontró el gasto a editar.');
+
+  const isTemp = String(id).startsWith('gasto_');
+
+  if (supabaseClient && navigator.onLine && !isTemp) {
+    try {
+      const { data, error } = await supabaseClient
+        .from('gastos')
+        .update({ fecha, concepto, monto })
+        .eq('id', target.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      state.gastos = state.gastos.map((g) =>
+        String(g.id) === String(target.id) ? data : g
+      );
+      state.lastSyncAt = new Date().toISOString();
+      saveCacheToLocal();
+      return { offline: false };
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+    }
+  }
+
+  state.queue.push({
+    queueId: generateTempId('q'),
+    type: 'UPDATE_GASTO',
+    payload: { id: target.id, fecha, concepto, monto },
+    createdAt: new Date().toISOString()
+  });
+  state.gastos = state.gastos.map((g) =>
+    String(g.id) === String(target.id)
+      ? { ...g, fecha, concepto, monto, pendingSync: true }
+      : g
+  );
+  saveQueueToLocal();
+  saveCacheToLocal();
+  return { offline: true };
+}
+
+async function eliminarGasto(id) {
+  const target = state.gastos.find((g) => String(g.id) === String(id));
+  if (!target) throw new Error('No se encontró el gasto a eliminar.');
+
+  const isTemp = String(id).startsWith('gasto_');
+
+  if (supabaseClient && navigator.onLine && !isTemp) {
+    try {
+      const { error } = await supabaseClient
+        .from('gastos')
+        .delete()
+        .eq('id', target.id);
+
+      if (error) throw error;
+
+      state.gastos = state.gastos.filter((g) => String(g.id) !== String(target.id));
+      state.lastSyncAt = new Date().toISOString();
+      saveCacheToLocal();
+      return { offline: false };
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+    }
+  }
+
+  if (isTemp) {
+    state.queue = state.queue.filter(
+      (q) => String(q.tempId) !== String(target.id) && String(q.payload?.id) !== String(target.id)
+    );
+  } else {
+    state.queue.push({
+      queueId: generateTempId('q'),
+      type: 'DELETE_GASTO',
+      payload: { id: target.id },
+      createdAt: new Date().toISOString()
+    });
+  }
+  state.gastos = state.gastos.filter((g) => String(g.id) !== String(target.id));
+  saveQueueToLocal();
+  saveCacheToLocal();
+  return { offline: true };
+}
+
+async function renombrarLote(oldLote, rawNewLote) {
+  const newLote = String(rawNewLote || '').trim().replace(/\s+/g, ' ');
+  if (!newLote) throw new Error('Escribe el nuevo nombre del lote.');
+
+  const duplicate = getAllLotes().some(
+    (l) => l.toLowerCase() === newLote.toLowerCase() && l !== oldLote
+  );
+  if (duplicate) {
+    throw new Error(`Ya existe un lote llamado "${newLote}".`);
+  }
+
+  if (oldLote === newLote) return { offline: false };
+
+  const hasRecords = getSiembrasForLote(oldLote).length > 0;
+  let offline = false;
+
+  if (hasRecords) {
+    if (supabaseClient && navigator.onLine) {
+      try {
+        const [resS, resG] = await Promise.all([
+          supabaseClient.from('siembras').update({ lote: newLote }).eq('lote', oldLote),
+          supabaseClient.from('gastos').update({ lote: newLote }).eq('lote', oldLote)
+        ]);
+        if (resS.error) throw resS.error;
+        if (resG.error) throw resG.error;
+        state.lastSyncAt = new Date().toISOString();
+      } catch (err) {
+        if (!isNetworkError(err)) throw err;
+        offline = true;
+      }
+    } else {
+      offline = true;
+    }
+
+    if (offline) {
+      state.queue.push({
+        queueId: generateTempId('q'),
+        type: 'RENAME_LOTE',
+        payload: { oldLote, newLote },
+        createdAt: new Date().toISOString()
+      });
+      saveQueueToLocal();
+    }
+  }
+
+  // Actualizar registros en memoria
+  state.siembras = state.siembras.map((s) => (s.lote === oldLote ? { ...s, lote: newLote } : s));
+  state.gastos = state.gastos.map((g) => (g.lote === oldLote ? { ...g, lote: newLote } : g));
+
+  // Actualizar listas de lotes locales
+  if (DEFAULT_BASE_LOTES.includes(oldLote) && !state.hiddenBaseLotes.includes(oldLote)) {
+    state.hiddenBaseLotes = [...state.hiddenBaseLotes, oldLote];
+    saveHiddenLotesToLocal();
+  }
+  state.hiddenBaseLotes = state.hiddenBaseLotes.filter(
+    (l) => l.toLowerCase() !== newLote.toLowerCase()
+  );
+  saveHiddenLotesToLocal();
+
+  state.customLotes = state.customLotes.filter((l) => l !== oldLote);
+  if (!DEFAULT_BASE_LOTES.includes(newLote)) {
+    state.customLotes.push(newLote);
+  }
+  saveCustomLotesToLocal();
+
+  if (state.selectedLoteForExpense === oldLote) state.selectedLoteForExpense = newLote;
+  if (state.filterLote === oldLote) state.filterLote = newLote;
+  saveCacheToLocal();
+
+  return { offline, newLote };
+}
+
+function eliminarLoteVacio(lote) {
+  if (getSiembrasForLote(lote).length > 0) {
+    throw new Error('No se puede eliminar un lote que tiene siembras activas o historial.');
+  }
+
+  if (DEFAULT_BASE_LOTES.includes(lote) && !state.hiddenBaseLotes.includes(lote)) {
+    state.hiddenBaseLotes = [...state.hiddenBaseLotes, lote];
+    saveHiddenLotesToLocal();
+  }
+  state.customLotes = state.customLotes.filter((l) => l !== lote);
+  saveCustomLotesToLocal();
+
+  if (state.selectedLoteForExpense === lote) state.selectedLoteForExpense = '';
+  if (state.filterLote === lote) state.filterLote = 'Todos';
+}
+
 // ==================== CONSTRUCCIÓN SEGURA DEL DOM ====================
 function createEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -853,6 +1139,7 @@ function renderSummaryAndLotes() {
   const container = document.getElementById('lotes-cards');
   const cards = allLotes.map((lote) => {
     const active = getActiveSiembraForLote(lote);
+    const hasHistory = getSiembrasForLote(lote).length > 0;
     const card = createEl(
       'article',
       active
@@ -916,11 +1203,36 @@ function renderSummaryAndLotes() {
 
     card.append(topRow);
 
-    const actionsRow = createEl('div', 'flex items-center justify-end');
+    const actionsRow = createEl('div', 'flex items-center justify-between gap-2 flex-wrap pt-1');
+
+    // Acciones de gestión del lote (Renombrar / Eliminar si no tiene historial)
+    const manageGroup = createEl('div', 'flex items-center gap-1.5');
+    const renameBtn = createEl(
+      'button',
+      'px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-gray-700 text-xs font-semibold transition-colors',
+      'Renombrar'
+    );
+    renameBtn.type = 'button';
+    renameBtn.addEventListener('click', () => openEditarLoteDialog(lote));
+    manageGroup.append(renameBtn);
+
+    if (!hasHistory) {
+      const deleteLoteBtn = createEl(
+        'button',
+        'px-3 py-2 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors',
+        'Eliminar'
+      );
+      deleteLoteBtn.type = 'button';
+      deleteLoteBtn.addEventListener('click', () => openEliminarLoteDialog(lote));
+      manageGroup.append(deleteLoteBtn);
+    }
+
+    actionsRow.append(manageGroup);
+
     if (active) {
       const closeBtn = createEl(
         'button',
-        'w-full sm:w-auto px-4 py-2.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-sm font-bold transition-colors',
+        'px-4 py-2.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-sm font-bold transition-colors',
         'Cerrar Siembra'
       );
       closeBtn.type = 'button';
@@ -929,7 +1241,7 @@ function renderSummaryAndLotes() {
     } else {
       const startBtn = createEl(
         'button',
-        'w-full sm:w-auto px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white text-sm font-bold transition-colors',
+        'px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white text-sm font-bold transition-colors',
         '+ Iniciar Siembra'
       );
       startBtn.type = 'button';
@@ -1061,9 +1373,10 @@ function renderRecentActiveExpenses() {
     const siembra = activeMap.get(String(g.siembra_id));
     const li = createEl(
       'li',
-      'rounded-xl bg-white border border-stone-200 p-3.5 shadow-sm flex items-center justify-between gap-3'
+      'rounded-xl bg-white border border-stone-200 p-3.5 shadow-sm space-y-2.5'
     );
 
+    const topRow = createEl('div', 'flex items-start justify-between gap-3');
     const left = createEl('div', 'min-w-0 space-y-0.5');
     const titleRow = createEl('div', 'flex items-center flex-wrap gap-1.5');
     titleRow.append(createEl('span', 'text-sm font-bold text-gray-900', g.concepto));
@@ -1084,7 +1397,27 @@ function renderRecentActiveExpenses() {
     left.append(createEl('p', 'text-xs text-gray-500 truncate', metaText));
 
     const right = createEl('p', 'text-base font-extrabold text-gray-900 tabular-nums shrink-0', formatMoney(g.monto));
-    li.append(left, right);
+    topRow.append(left, right);
+
+    const actionRow = createEl('div', 'flex items-center justify-end gap-2 border-t border-stone-100 pt-2');
+    const editBtn = createEl(
+      'button',
+      'px-3 py-1.5 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-gray-700 text-xs font-semibold transition-colors',
+      'Editar'
+    );
+    editBtn.type = 'button';
+    editBtn.addEventListener('click', () => openEditarGastoDialog(g));
+
+    const delBtn = createEl(
+      'button',
+      'px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors',
+      'Eliminar'
+    );
+    delBtn.type = 'button';
+    delBtn.addEventListener('click', () => openEliminarGastoDialog(g));
+
+    actionRow.append(editBtn, delBtn);
+    li.append(topRow, actionRow);
     return li;
   });
 
@@ -1183,7 +1516,6 @@ function renderHistoryView() {
 
     const li = createEl('li', 'rounded-2xl bg-white border border-stone-200 shadow-sm overflow-hidden');
 
-    // Cabecera interactiva desplegable
     const headingWrap = createEl('h3', 'm-0');
     const toggleBtn = createEl(
       'button',
@@ -1217,7 +1549,7 @@ function renderHistoryView() {
     const row2 = createEl('div', 'w-full flex items-center justify-between gap-2');
     row2.append(createEl('span', 'text-base font-bold text-gray-900', siembra.campana));
 
-    const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const chevron = document.createElementNS('[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)', 'svg');
     chevron.setAttribute('viewBox', '0 0 24 24');
     chevron.setAttribute('fill', 'none');
     chevron.setAttribute('stroke', 'currentColor');
@@ -1227,7 +1559,7 @@ function renderHistoryView() {
       'class',
       `w-5 h-5 text-gray-500 shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`
     );
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const path = document.createElementNS('[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)', 'path');
     path.setAttribute('d', 'm6 9 6 6 6-6');
     chevron.append(path);
     row2.append(chevron);
@@ -1265,7 +1597,7 @@ function renderHistoryView() {
     headingWrap.append(toggleBtn);
     li.append(headingWrap);
 
-    // Panel desplegable con el detalle completo de gastos
+    // Panel desplegable con el detalle completo de gastos y botones Editar / Eliminar
     const detailPanel = createEl('div', 'border-t border-stone-200 bg-stone-50/70 p-4');
     detailPanel.id = detailId;
     detailPanel.hidden = !isExpanded;
@@ -1275,45 +1607,56 @@ function renderHistoryView() {
         createEl('p', 'text-xs text-gray-500 text-center py-2', 'Esta siembra no tiene gastos registrados.')
       );
     } else {
-      const tableWrap = createEl('div', 'overflow-x-auto');
-      const table = createEl('table', 'w-full text-left text-sm border-collapse');
-      const caption = createEl('caption', 'visually-hidden', `Detalle de gastos de ${siembra.campana}`);
-
-      const thead = document.createElement('thead');
-      const headRow = createEl('tr', 'border-b border-stone-200 text-xs uppercase text-gray-500');
-      const thFecha = createEl('th', 'py-2 pr-3 font-semibold', 'Fecha');
-      thFecha.scope = 'col';
-      const thConcepto = createEl('th', 'py-2 pr-3 font-semibold', 'Concepto');
-      thConcepto.scope = 'col';
-      const thMonto = createEl('th', 'py-2 text-right font-semibold', 'Monto');
-      thMonto.scope = 'col';
-      headRow.append(thFecha, thConcepto, thMonto);
-      thead.append(headRow);
-
-      const tbody = document.createElement('tbody');
+      const expenseCards = createEl('ul', 'space-y-2');
       expenses.forEach((g) => {
-        const tr = createEl('tr', 'border-b border-stone-200/70 last:border-b-0');
-        tr.append(createEl('td', 'py-2.5 pr-3 text-xs text-gray-600 whitespace-nowrap tabular-nums', formatLocalDate(g.fecha)));
-
-        const tdConcepto = createEl('td', 'py-2.5 pr-3 text-sm font-medium text-gray-900');
-        tdConcepto.append(document.createTextNode(g.concepto));
+        const itemLi = createEl(
+          'li',
+          'rounded-xl bg-white border border-stone-200 p-3 flex items-center justify-between gap-2.5'
+        );
+        const infoDiv = createEl('div', 'min-w-0');
+        const cRow = createEl('div', 'flex items-center flex-wrap gap-1.5');
+        cRow.append(createEl('span', 'text-sm font-bold text-gray-900', g.concepto));
         if (g.pendingSync) {
-          tdConcepto.append(
+          cRow.append(
             createEl(
               'span',
-              'ml-1.5 inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold',
+              'px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold',
               'Pendiente'
             )
           );
         }
-        tr.append(tdConcepto);
-        tr.append(createEl('td', 'py-2.5 text-right text-sm font-bold text-gray-900 tabular-nums whitespace-nowrap', formatMoney(g.monto)));
-        tbody.append(tr);
-      });
+        infoDiv.append(cRow);
+        infoDiv.append(createEl('p', 'text-xs text-gray-500 tabular-nums', formatLocalDate(g.fecha)));
 
-      table.append(caption, thead, tbody);
-      tableWrap.append(table);
-      detailPanel.append(tableWrap);
+        const rightCol = createEl('div', 'flex flex-col items-end gap-1.5 shrink-0');
+        rightCol.append(
+          createEl('span', 'text-sm font-extrabold text-gray-900 tabular-nums', formatMoney(g.monto))
+        );
+
+        const btnsDiv = createEl('div', 'flex items-center gap-1.5');
+        const editBtn = createEl(
+          'button',
+          'px-2.5 py-1 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-gray-700 text-xs font-semibold',
+          'Editar'
+        );
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => openEditarGastoDialog(g));
+
+        const delBtn = createEl(
+          'button',
+          'px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold',
+          'Eliminar'
+        );
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', () => openEliminarGastoDialog(g));
+
+        btnsDiv.append(editBtn, delBtn);
+        rightCol.append(btnsDiv);
+
+        itemLi.append(infoDiv, rightCol);
+        expenseCards.append(itemLi);
+      });
+      detailPanel.append(expenseCards);
     }
 
     li.append(detailPanel);
@@ -1368,9 +1711,14 @@ function switchTab(tab) {
 
 // ==================== DIÁLOGOS MODALES (<dialog>) ====================
 const dialogNuevoLote = document.getElementById('dialog-nuevo-lote');
+const dialogEditarLote = document.getElementById('dialog-editar-lote');
+const dialogEditarGasto = document.getElementById('dialog-editar-gasto');
+const dialogConfirmarEliminar = document.getElementById('dialog-confirmar-eliminar');
 const dialogIniciar = document.getElementById('dialog-iniciar');
 const dialogCerrar = document.getElementById('dialog-cerrar');
+
 let closingTargetSiembra = null;
+let pendingDeleteAction = null;
 
 function openNuevoLoteDialog() {
   const form = document.getElementById('form-nuevo-lote');
@@ -1379,6 +1727,60 @@ function openNuevoLoteDialog() {
   document.getElementById('nuevo-lote-error-text').textContent =
     'Ingresa un nombre válido y que no esté duplicado.';
   dialogNuevoLote.showModal();
+}
+
+function openEditarLoteDialog(lote) {
+  const form = document.getElementById('form-editar-lote');
+  form.reset();
+  resetFormValidation(form);
+  document.getElementById('editar-lote-actual').value = lote;
+  document.getElementById('editar-lote-nuevo').value = lote;
+  document.getElementById('editar-lote-error-text').textContent =
+    'Ingresa un nombre válido y que no esté duplicado.';
+  dialogEditarLote.showModal();
+}
+
+function openEditarGastoDialog(gasto) {
+  const form = document.getElementById('form-editar-gasto');
+  form.reset();
+  resetFormValidation(form);
+  document.getElementById('editar-gasto-id').value = String(gasto.id);
+  document.getElementById('editar-gasto-sub').textContent = `${gasto.lote} · ${formatLocalDate(gasto.fecha)}`;
+  document.getElementById('editar-gasto-monto').value = Number(gasto.monto).toFixed(2);
+  document.getElementById('editar-gasto-fecha').value = String(gasto.fecha || '').split('T')[0];
+  document.getElementById('editar-gasto-concepto').value = gasto.concepto || '';
+  dialogEditarGasto.showModal();
+}
+
+function openEliminarGastoDialog(gasto) {
+  document.getElementById('dialog-eliminar-title').textContent = 'Eliminar Gasto';
+  document.getElementById('dialog-eliminar-desc').textContent =
+    `¿Seguro que deseas eliminar "${gasto.concepto}" por ${formatMoney(gasto.monto)} en ${gasto.lote}? Esta acción descontará el monto del total.`;
+
+  pendingDeleteAction = async () => {
+    const result = await eliminarGasto(gasto.id);
+    updateConnectivityUI();
+    renderAll();
+    showToast(
+      result.offline
+        ? 'Gasto eliminado sin conexión. Se sincronizará al volver la señal.'
+        : 'Gasto eliminado correctamente.'
+    );
+  };
+  dialogConfirmarEliminar.showModal();
+}
+
+function openEliminarLoteDialog(lote) {
+  document.getElementById('dialog-eliminar-title').textContent = 'Eliminar Lote';
+  document.getElementById('dialog-eliminar-desc').textContent =
+    `¿Seguro que deseas eliminar "${lote}"? Este lote aún no tiene campañas ni gastos registrados.`;
+
+  pendingDeleteAction = async () => {
+    eliminarLoteVacio(lote);
+    renderAll();
+    showToast(`Lote "${lote}" eliminado.`);
+  };
+  dialogConfirmarEliminar.showModal();
 }
 
 function openIniciarDialog(lote) {
@@ -1413,7 +1815,6 @@ function openCerrarDialog(siembra) {
 }
 
 function setupDialogs() {
-  // Fallback light-dismiss cuando closedBy no está soportado (ej. Safari)
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     const outside = (e, dialog) => {
       const r = dialog.getBoundingClientRect();
@@ -1436,28 +1837,53 @@ function setupDialogs() {
     }
   }
 
-  dialogNuevoLote.addEventListener('close', () => {
-    dialogNuevoLote.returnValue = '';
-  });
-  dialogIniciar.addEventListener('close', () => {
-    dialogIniciar.returnValue = '';
-  });
-  dialogCerrar.addEventListener('close', () => {
-    dialogCerrar.returnValue = '';
-    closingTargetSiembra = null;
-  });
+  for (const dlg of [
+    dialogNuevoLote,
+    dialogEditarLote,
+    dialogEditarGasto,
+    dialogConfirmarEliminar,
+    dialogIniciar,
+    dialogCerrar
+  ]) {
+    dlg.addEventListener('close', () => {
+      dlg.returnValue = '';
+      if (dlg === dialogCerrar) closingTargetSiembra = null;
+      if (dlg === dialogConfirmarEliminar) pendingDeleteAction = null;
+    });
+  }
 
   document.getElementById('btn-cancelar-nuevo-lote').addEventListener('click', () => dialogNuevoLote.close('cancel'));
   document.getElementById('btn-x-nuevo-lote').addEventListener('click', () => dialogNuevoLote.close('cancel'));
+  document.getElementById('btn-cancelar-editar-lote').addEventListener('click', () => dialogEditarLote.close('cancel'));
+  document.getElementById('btn-x-editar-lote').addEventListener('click', () => dialogEditarLote.close('cancel'));
+  document.getElementById('btn-cancelar-editar-gasto').addEventListener('click', () => dialogEditarGasto.close('cancel'));
+  document.getElementById('btn-x-editar-gasto').addEventListener('click', () => dialogEditarGasto.close('cancel'));
+  document.getElementById('btn-cancelar-eliminar').addEventListener('click', () => dialogConfirmarEliminar.close('cancel'));
+  document.getElementById('btn-x-eliminar').addEventListener('click', () => dialogConfirmarEliminar.close('cancel'));
   document.getElementById('btn-cancelar-iniciar').addEventListener('click', () => dialogIniciar.close('cancel'));
   document.getElementById('btn-x-iniciar').addEventListener('click', () => dialogIniciar.close('cancel'));
   document.getElementById('btn-cancelar-cerrar').addEventListener('click', () => dialogCerrar.close('cancel'));
   document.getElementById('btn-x-cerrar').addEventListener('click', () => dialogCerrar.close('cancel'));
+
+  const btnConfirmarEliminar = document.getElementById('btn-confirmar-eliminar');
+  btnConfirmarEliminar.addEventListener('click', async () => {
+    if (!pendingDeleteAction) return;
+    btnConfirmarEliminar.disabled = true;
+    btnConfirmarEliminar.textContent = 'Eliminando...';
+    try {
+      await pendingDeleteAction();
+      dialogConfirmarEliminar.close('confirm');
+    } catch (err) {
+      showErrorBanner(err.message || 'No se pudo completar la eliminación.');
+    } finally {
+      btnConfirmarEliminar.disabled = false;
+      btnConfirmarEliminar.textContent = 'Eliminar';
+    }
+  });
 }
 
 // ==================== MANEJO DE FORMULARIOS ====================
 function setupForms() {
-  // Chips rápidos de concepto
   const conceptoInput = document.getElementById('gasto-concepto');
   const conceptChips = Array.from(document.querySelectorAll('.concept-chip'));
 
@@ -1489,7 +1915,6 @@ function setupForms() {
     syncConceptChips();
   });
 
-  // Validación personalizada de Monto
   const montoInput = document.getElementById('gasto-monto');
   montoInput.addEventListener('input', () => {
     montoInput.setCustomValidity('');
@@ -1552,7 +1977,6 @@ function setupForms() {
         monto: parsedAmount
       });
 
-      // Reset nativo del formulario para limpiar :user-invalid sin disparar falsos errores
       expenseForm.reset();
       document.getElementById('gasto-fecha').value = getLocalTodayISO();
       loteErrorEl.hidden = true;
@@ -1571,6 +1995,67 @@ function setupForms() {
     } finally {
       submitGastoBtn.disabled = false;
       submitGastoBtn.textContent = 'Guardar Gasto';
+    }
+  });
+
+  // Submit: Editar Gasto
+  const formEditarGasto = document.getElementById('form-editar-gasto');
+  const btnConfirmarEditarGasto = document.getElementById('btn-confirmar-editar-gasto');
+  const editMontoInput = document.getElementById('editar-gasto-monto');
+  const editConceptoInput = document.getElementById('editar-gasto-concepto');
+
+  editMontoInput.addEventListener('input', () => editMontoInput.setCustomValidity(''));
+  editConceptoInput.addEventListener('input', () => editConceptoInput.setCustomValidity(''));
+
+  formEditarGasto.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const parsedAmount = parseDecimalAmount(editMontoInput.value);
+    if (Number.isNaN(parsedAmount)) {
+      editMontoInput.setCustomValidity('Ingresa un monto numérico válido mayor a 0.');
+    } else {
+      editMontoInput.setCustomValidity('');
+    }
+
+    if (!editConceptoInput.value.trim()) {
+      editConceptoInput.setCustomValidity('Indica el concepto del gasto.');
+    } else {
+      editConceptoInput.setCustomValidity('');
+    }
+
+    if (!formEditarGasto.checkValidity()) {
+      const firstInvalid = formEditarGasto.querySelector(':invalid');
+      formEditarGasto.querySelectorAll('input').forEach((el) => {
+        if (!el.checkValidity()) el.dispatchEvent(new Event('invalid', { cancelable: true }));
+      });
+      firstInvalid?.focus();
+      return;
+    }
+
+    const id = document.getElementById('editar-gasto-id').value;
+    const fecha = document.getElementById('editar-gasto-fecha').value;
+    const concepto = editConceptoInput.value.trim();
+
+    btnConfirmarEditarGasto.disabled = true;
+    btnConfirmarEditarGasto.textContent = 'Guardando...';
+
+    try {
+      const result = await editarGasto({ id, fecha, concepto, monto: parsedAmount });
+      formEditarGasto.reset();
+      resetFormValidation(formEditarGasto);
+      dialogEditarGasto.close('confirm');
+      updateConnectivityUI();
+      renderAll();
+      showToast(
+        result.offline
+          ? 'Cambios guardados sin conexión. Se sincronizarán al volver la señal.'
+          : 'Gasto actualizado correctamente.'
+      );
+    } catch (err) {
+      showErrorBanner(err.message || 'No se pudo actualizar el gasto.');
+    } finally {
+      btnConfirmarEditarGasto.disabled = false;
+      btnConfirmarEditarGasto.textContent = 'Guardar Cambios';
     }
   });
 
@@ -1618,6 +2103,65 @@ function setupForms() {
       nuevoLoteInput.setCustomValidity(err.message);
       nuevoLoteInput.dispatchEvent(new Event('invalid', { cancelable: true }));
       nuevoLoteInput.focus();
+    }
+  });
+
+  // Submit: Renombrar Lote
+  const formEditarLote = document.getElementById('form-editar-lote');
+  const btnConfirmarEditarLote = document.getElementById('btn-confirmar-editar-lote');
+  const editarLoteNuevoInput = document.getElementById('editar-lote-nuevo');
+  const editarLoteErrorText = document.getElementById('editar-lote-error-text');
+
+  editarLoteNuevoInput.addEventListener('input', () => {
+    editarLoteNuevoInput.setCustomValidity('');
+    editarLoteErrorText.textContent = 'Ingresa un nombre válido y que no esté duplicado.';
+  });
+
+  formEditarLote.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const oldLote = document.getElementById('editar-lote-actual').value;
+    const cleanNew = editarLoteNuevoInput.value.trim().replace(/\s+/g, ' ');
+    const duplicate = getAllLotes().some(
+      (l) => l.toLowerCase() === cleanNew.toLowerCase() && l !== oldLote
+    );
+
+    if (!cleanNew) {
+      editarLoteErrorText.textContent = 'Escribe el nuevo nombre del lote.';
+      editarLoteNuevoInput.setCustomValidity('Escribe el nuevo nombre del lote.');
+    } else if (duplicate) {
+      editarLoteErrorText.textContent = `Ya existe un lote llamado "${cleanNew}".`;
+      editarLoteNuevoInput.setCustomValidity(`Ya existe un lote llamado "${cleanNew}".`);
+    } else {
+      editarLoteNuevoInput.setCustomValidity('');
+    }
+
+    if (!formEditarLote.checkValidity()) {
+      editarLoteNuevoInput.dispatchEvent(new Event('invalid', { cancelable: true }));
+      editarLoteNuevoInput.focus();
+      return;
+    }
+
+    btnConfirmarEditarLote.disabled = true;
+    btnConfirmarEditarLote.textContent = 'Guardando...';
+
+    try {
+      const result = await renombrarLote(oldLote, cleanNew);
+      formEditarLote.reset();
+      resetFormValidation(formEditarLote);
+      dialogEditarLote.close('confirm');
+      updateConnectivityUI();
+      renderAll();
+      showToast(
+        result.offline
+          ? `Lote renombrado a "${cleanNew}" sin conexión. Se sincronizará al volver la señal.`
+          : `Lote renombrado a "${cleanNew}".`
+      );
+    } catch (err) {
+      showErrorBanner(err.message || 'No se pudo renombrar el lote.');
+    } finally {
+      btnConfirmarEditarLote.disabled = false;
+      btnConfirmarEditarLote.textContent = 'Guardar Nombre';
     }
   });
 
@@ -1753,7 +2297,6 @@ function initApp() {
   loadLocalStorage();
   hideErrorBanner();
 
-  // Fecha de hoy por defecto en el formulario
   document.getElementById('gasto-fecha').value = getLocalTodayISO();
 
   setupDeferredValidation();
