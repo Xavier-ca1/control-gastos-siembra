@@ -1,5 +1,5 @@
 // ==================== CONFIGURACIÓN DE SUPABASE ====================
-const SUPABASE_URL = '[https://shfxzpcdgnjtgmhebvhz.supabase.co](https://shfxzpcdgnjtgmhebvhz.supabase.co)';
+const SUPABASE_URL = 'https://shfxzpcdgnjtgmhebvhz.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_8a4vIO8hYEggldpp-aYJAQ_bPEUSVIO';
 
 const DEFAULT_BASE_LOTES = ['Lote 1', 'Lote 2', 'Lote 3'];
@@ -1549,7 +1549,7 @@ function renderHistoryView() {
     const row2 = createEl('div', 'w-full flex items-center justify-between gap-2');
     row2.append(createEl('span', 'text-base font-bold text-gray-900', siembra.campana));
 
-    const chevron = document.createElementNS('[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)', 'svg');
+  const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     chevron.setAttribute('viewBox', '0 0 24 24');
     chevron.setAttribute('fill', 'none');
     chevron.setAttribute('stroke', 'currentColor');
@@ -1559,7 +1559,7 @@ function renderHistoryView() {
       'class',
       `w-5 h-5 text-gray-500 shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`
     );
-    const path = document.createElementNS('[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)', 'path');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', 'm6 9 6 6 6-6');
     chevron.append(path);
     row2.append(chevron);
