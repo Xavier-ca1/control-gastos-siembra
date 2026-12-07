@@ -1,13 +1,17 @@
-const CACHE_NAME = 'gastos-siembra-v4';
-
+const CACHE_NAME = 'gastos-siembra-v5';
 const APP_SHELL_URLS = [
   './',
   './index.html',
   './styles.css',
-  './app.js',
   './manifest.json',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './js/config.js',
+  './js/ui-helpers.js',
+  './js/sync.js',
+  './js/operations.js',
+  './js/views.js',
+  './js/main.js'
 ];
 
 const EXTERNAL_CDN_URLS = [

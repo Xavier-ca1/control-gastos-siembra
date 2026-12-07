@@ -2,7 +2,7 @@
 
 Aplicación web progresiva (**PWA**) *mobile-first* y *offline-first* diseñada para gestionar campañas agrícolas independientes por lote y registrar gastos de inversión en campo, incluso sin conexión a internet.
 
-🔗 **Demo en vivo:** [Ver aplicación desplegada en Vercel](https://TU_ENLACE_VERCEL.vercel.app)
+🔗 **Demo en vivo:** [Ver aplicación desplegada en Vercel]https://control-gastos-siembra.vercel.app/
 
 ## ✨ Características Principales
 - **Gestión Independiente por Lote:** Cada lote (`Lote 1`, `Lote 2`, `Lote 3`) administra su propia campaña con fechas de inicio, cierre y estado (`Activa` / `Cerrada`).
