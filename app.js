@@ -2,9 +2,10 @@
 const SUPABASE_URL = 'https://shfxzpcdgnjtgmhebvhz.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_8a4vIO8hYEggldpp-aYJAQ_bPEUSVIO';
 
-const LOTES = ['Lote 1', 'Lote 2', 'Lote 3'];
+const BASE_LOTES = ['Lote 1', 'Lote 2', 'Lote 3'];
 const STORAGE_CACHE_KEY = 'cgs_cache_v1';
 const STORAGE_QUEUE_KEY = 'cgs_queue_v1';
+const STORAGE_CUSTOM_LOTES_KEY = 'cgs_custom_lotes_v1';
 
 const supabaseClient = window.supabase
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
@@ -15,6 +16,7 @@ const state = {
   siembras: [],
   gastos: [],
   queue: [],
+  customLotes: [],
   lastSyncAt: null,
   activeTab: 'inicio',
   selectedLoteForExpense: '',
@@ -88,6 +90,45 @@ function isNetworkError(err) {
   );
 }
 
+// ==================== GESTIÓN DINÁMICA DE LOTES ====================
+function getAllLotes() {
+  const seenLower = new Set();
+  const result = [];
+
+  const addUnique = (name) => {
+    if (typeof name !== 'string') return;
+    const clean = name.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seenLower.has(key)) return;
+    seenLower.add(key);
+    result.push(clean);
+  };
+
+  BASE_LOTES.forEach(addUnique);
+  state.customLotes.forEach(addUnique);
+  state.siembras.forEach((s) => addUnique(s.lote));
+
+  return result;
+}
+
+function addCustomLote(rawName) {
+  const cleanName = String(rawName || '').trim().replace(/\s+/g, ' ');
+  if (!cleanName) {
+    throw new Error('Ingresa un nombre válido para el lote.');
+  }
+
+  const existing = getAllLotes();
+  const duplicate = existing.some((l) => l.toLowerCase() === cleanName.toLowerCase());
+  if (duplicate) {
+    throw new Error(`Ya existe un lote llamado "${cleanName}".`);
+  }
+
+  state.customLotes = [...state.customLotes, cleanName];
+  saveCustomLotesToLocal();
+  return cleanName;
+}
+
 // ==================== PERSISTENCIA LOCAL (CACHÉ Y COLA OFFLINE) ====================
 function loadLocalStorage() {
   try {
@@ -112,6 +153,18 @@ function loadLocalStorage() {
   } catch {
     state.queue = [];
   }
+
+  try {
+    const rawCustomLotes = localStorage.getItem(STORAGE_CUSTOM_LOTES_KEY);
+    if (rawCustomLotes) {
+      const parsedLotes = JSON.parse(rawCustomLotes);
+      state.customLotes = Array.isArray(parsedLotes)
+        ? parsedLotes.filter((l) => typeof l === 'string' && l.trim() !== '')
+        : [];
+    }
+  } catch {
+    state.customLotes = [];
+  }
 }
 
 function saveCacheToLocal() {
@@ -132,6 +185,14 @@ function saveCacheToLocal() {
 function saveQueueToLocal() {
   try {
     localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(state.queue));
+  } catch {
+    // Ignorar cuota excedida
+  }
+}
+
+function saveCustomLotesToLocal() {
+  try {
+    localStorage.setItem(STORAGE_CUSTOM_LOTES_KEY, JSON.stringify(state.customLotes));
   } catch {
     // Ignorar cuota excedida
   }
@@ -171,6 +232,7 @@ let announceTimer = null;
 let announcedField = null;
 const flaggedFields = new WeakSet();
 const announcedFields = new WeakSet();
+const dirtyState = new WeakMap();
 
 function linkError(el, shown) {
   const errorId = el.dataset.error;
@@ -233,7 +295,6 @@ function syncAria(el, announce = false) {
 }
 
 function setupDeferredValidation() {
-  const dirtyState = new WeakMap();
   const supportsUserInvalid = CSS.supports('selector(:user-invalid)');
 
   document.querySelectorAll('input, select, textarea').forEach((el) => {
@@ -304,11 +365,36 @@ function setupDeferredValidation() {
     },
     true
   );
+
+  document.addEventListener(
+    'reset',
+    (e) => {
+      const controls = e.target?.elements || [];
+      for (const control of controls) {
+        dirtyState.delete(control);
+        control.classList?.remove('user-invalid-fallback', 'user-valid-fallback');
+        if (control.matches?.('input, select, textarea') && control.type !== 'hidden') {
+          control.setCustomValidity('');
+          control.setAttribute('aria-invalid', 'false');
+          linkError(control, false);
+          flaggedFields.delete(control);
+          announcedFields.delete(control);
+        }
+      }
+      setTimeout(() => {
+        for (const control of controls) {
+          syncAria(control, false);
+        }
+      });
+    },
+    true
+  );
 }
 
 function resetFormValidation(formEl) {
   formEl.querySelectorAll('input, select, textarea').forEach((el) => {
     if (el.type === 'hidden') return;
+    dirtyState.delete(el);
     el.setCustomValidity('');
     el.classList.remove('user-invalid-fallback', 'user-valid-fallback');
     el.setAttribute('aria-invalid', 'false');
@@ -684,7 +770,7 @@ async function cerrarSiembra({ siembraId, fecha_cierre }) {
 async function registrarGasto({ lote, fecha, concepto, monto }) {
   const activeSiembra = getActiveSiembraForLote(lote);
   if (!activeSiembra) {
-    throw new Error(`El ${lote} no tiene una siembra activa.`);
+    throw new Error(`El lote "${lote}" no tiene una siembra activa.`);
   }
 
   const isTempSiembra = String(activeSiembra.id).startsWith('temp_');
@@ -756,15 +842,16 @@ function createEl(tag, className, text) {
 }
 
 function renderSummaryAndLotes() {
+  const allLotes = getAllLotes();
   const activeSiembras = getActiveSiembras();
   const totalActiva = activeSiembras.reduce((sum, s) => sum + getTotalForSiembra(s.id), 0);
 
   document.getElementById('total-inversion-activa').textContent = formatMoney(totalActiva);
   document.getElementById('badge-lotes-activos').textContent =
-    `${activeSiembras.length} de ${LOTES.length} lotes activos`;
+    `${activeSiembras.length} de ${allLotes.length} lotes activos`;
 
   const container = document.getElementById('lotes-cards');
-  const cards = LOTES.map((lote) => {
+  const cards = allLotes.map((lote) => {
     const active = getActiveSiembraForLote(lote);
     const card = createEl(
       'article',
@@ -858,14 +945,16 @@ function renderSummaryAndLotes() {
 }
 
 function renderExpenseFormLoteOptions() {
+  const allLotes = getAllLotes();
   const activeSiembras = getActiveSiembras();
-  const activeLotes = LOTES.filter((lote) =>
+  const activeLotes = allLotes.filter((lote) =>
     activeSiembras.some((s) => s.lote === lote)
   );
 
   const formEl = document.getElementById('expense-form');
   const noticeEl = document.getElementById('no-active-lotes-notice');
   const optionsContainer = document.getElementById('expense-lote-options');
+  const loteErrorEl = document.getElementById('lote-error');
 
   if (activeLotes.length === 0) {
     formEl.hidden = true;
@@ -882,49 +971,60 @@ function renderExpenseFormLoteOptions() {
     state.selectedLoteForExpense = activeLotes[0];
   }
 
-  const nodes = LOTES.map((lote) => {
+  const radioButtons = [];
+  const nodes = allLotes.map((lote) => {
     const isActive = activeLotes.includes(lote);
     const isSelected = state.selectedLoteForExpense === lote;
-    const inputId = `lote-radio-${lote.replace(/\s+/g, '-').toLowerCase()}`;
 
-    const wrapper = createEl('div');
-    const radio = document.createElement('input');
-    radio.type = 'radio';
-    radio.name = 'lote';
-    radio.id = inputId;
-    radio.value = lote;
-    radio.className = 'visually-hidden';
-    radio.checked = isSelected;
-    radio.disabled = !isActive;
-    radio.required = true;
-
-    radio.addEventListener('change', () => {
-      if (radio.checked) {
-        state.selectedLoteForExpense = lote;
-        renderExpenseFormLoteOptions();
-      }
-    });
-
-    const label = document.createElement('label');
-    label.htmlFor = inputId;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
 
     if (!isActive) {
-      label.className =
-        'flex flex-col items-center justify-center rounded-xl border border-stone-200 bg-stone-100 px-2 py-2.5 text-center text-xs font-semibold text-stone-400 cursor-not-allowed min-h-[52px]';
-      label.append(createEl('span', '', lote));
-      label.append(createEl('span', 'text-[10px] font-normal', 'Inactiva'));
+      btn.disabled = true;
+      btn.tabIndex = -1;
+      btn.className =
+        'min-w-[5.75rem] flex-1 flex flex-col items-center justify-center rounded-xl border border-stone-200 bg-stone-100 px-3 py-2 text-center text-xs font-semibold text-stone-400 cursor-not-allowed';
+      btn.append(createEl('span', 'truncate max-w-full', lote));
+      btn.append(createEl('span', 'text-[10px] font-normal', 'Inactiva'));
     } else if (isSelected) {
-      label.className =
-        'flex flex-col items-center justify-center rounded-xl border-2 border-green-700 bg-green-700 text-white px-2 py-2.5 text-center text-sm font-bold cursor-pointer shadow-sm min-h-[52px]';
-      label.append(createEl('span', '', lote));
+      btn.tabIndex = 0;
+      btn.className =
+        'min-w-[5.75rem] flex-1 flex flex-col items-center justify-center rounded-xl border-2 border-green-700 bg-green-700 text-white px-3 py-2 text-center text-sm font-bold cursor-pointer shadow-sm transition-colors';
+      btn.append(createEl('span', 'truncate max-w-full', lote));
     } else {
-      label.className =
-        'flex flex-col items-center justify-center rounded-xl border border-stone-300 bg-white text-gray-800 hover:border-green-600 px-2 py-2.5 text-center text-sm font-semibold cursor-pointer min-h-[52px]';
-      label.append(createEl('span', '', lote));
+      btn.tabIndex = -1;
+      btn.className =
+        'min-w-[5.75rem] flex-1 flex flex-col items-center justify-center rounded-xl border border-stone-300 bg-white text-gray-800 hover:border-green-600 hover:bg-green-50/50 px-3 py-2 text-center text-sm font-semibold cursor-pointer transition-colors';
+      btn.append(createEl('span', 'truncate max-w-full', lote));
     }
 
-    wrapper.append(radio, label);
-    return wrapper;
+    if (isActive) {
+      radioButtons.push({ lote, btn });
+      btn.addEventListener('click', () => {
+        state.selectedLoteForExpense = lote;
+        loteErrorEl.hidden = true;
+        renderExpenseFormLoteOptions();
+      });
+
+      btn.addEventListener('keydown', (e) => {
+        if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return;
+        e.preventDefault();
+        const idx = radioButtons.findIndex((item) => item.lote === lote);
+        if (idx === -1 || radioButtons.length < 2) return;
+        const delta = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = (idx + delta + radioButtons.length) % radioButtons.length;
+        const nextLote = radioButtons[nextIdx].lote;
+        state.selectedLoteForExpense = nextLote;
+        loteErrorEl.hidden = true;
+        renderExpenseFormLoteOptions();
+        const focusTarget = optionsContainer.querySelector('[role="radio"][aria-checked="true"]');
+        focusTarget?.focus();
+      });
+    }
+
+    return btn;
   });
 
   optionsContainer.replaceChildren(...nodes);
@@ -992,36 +1092,29 @@ function renderRecentActiveExpenses() {
 }
 
 function renderFilterControls() {
-  const loteFilters = ['Todos', ...LOTES];
+  const loteFilters = ['Todos', ...getAllLotes()];
+  if (!loteFilters.includes(state.filterLote)) {
+    state.filterLote = 'Todos';
+  }
+
   const loteGroup = document.getElementById('filter-lote-group');
   loteGroup.replaceChildren(
     ...loteFilters.map((option) => {
-      const id = `flt-lote-${option.replace(/\s+/g, '-').toLowerCase()}`;
-      const wrap = createEl('div');
-      const input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'filter_lote';
-      input.id = id;
-      input.value = option;
-      input.className = 'visually-hidden';
-      input.checked = state.filterLote === option;
-      input.addEventListener('change', () => {
-        if (input.checked) {
-          state.filterLote = option;
-          renderHistoryView();
-        }
+      const isActive = state.filterLote === option;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      btn.textContent = option;
+      btn.className = isActive
+        ? 'px-3.5 py-2 rounded-xl bg-green-700 text-white font-bold text-xs cursor-pointer shadow-sm transition-colors'
+        : 'px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 text-gray-700 font-semibold text-xs cursor-pointer hover:bg-stone-100 transition-colors';
+
+      btn.addEventListener('click', () => {
+        state.filterLote = option;
+        renderHistoryView();
       });
 
-      const label = document.createElement('label');
-      label.htmlFor = id;
-      label.textContent = option;
-      label.className =
-        state.filterLote === option
-          ? 'flex items-center justify-center rounded-xl bg-green-700 text-white font-bold text-xs px-2 py-2.5 cursor-pointer min-h-[44px]'
-          : 'flex items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-gray-700 font-semibold text-xs px-2 py-2.5 cursor-pointer hover:bg-stone-100 min-h-[44px]';
-
-      wrap.append(input, label);
-      return wrap;
+      return btn;
     })
   );
 
@@ -1029,32 +1122,21 @@ function renderFilterControls() {
   const estadoGroup = document.getElementById('filter-estado-group');
   estadoGroup.replaceChildren(
     ...estadoFilters.map((option) => {
-      const id = `flt-estado-${option.toLowerCase()}`;
-      const wrap = createEl('div');
-      const input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'filter_estado';
-      input.id = id;
-      input.value = option;
-      input.className = 'visually-hidden';
-      input.checked = state.filterEstado === option;
-      input.addEventListener('change', () => {
-        if (input.checked) {
-          state.filterEstado = option;
-          renderHistoryView();
-        }
+      const isActive = state.filterEstado === option;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      btn.textContent = option;
+      btn.className = isActive
+        ? 'flex items-center justify-center rounded-xl bg-green-700 text-white font-bold text-xs px-2 py-2.5 cursor-pointer shadow-sm transition-colors'
+        : 'flex items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-gray-700 font-semibold text-xs px-2 py-2.5 cursor-pointer hover:bg-stone-100 transition-colors';
+
+      btn.addEventListener('click', () => {
+        state.filterEstado = option;
+        renderHistoryView();
       });
 
-      const label = document.createElement('label');
-      label.htmlFor = id;
-      label.textContent = option;
-      label.className =
-        state.filterEstado === option
-          ? 'flex items-center justify-center rounded-xl bg-green-700 text-white font-bold text-xs px-2 py-2.5 cursor-pointer min-h-[44px]'
-          : 'flex items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-gray-700 font-semibold text-xs px-2 py-2.5 cursor-pointer hover:bg-stone-100 min-h-[44px]';
-
-      wrap.append(input, label);
-      return wrap;
+      return btn;
     })
   );
 }
@@ -1285,9 +1367,19 @@ function switchTab(tab) {
 }
 
 // ==================== DIÁLOGOS MODALES (<dialog>) ====================
+const dialogNuevoLote = document.getElementById('dialog-nuevo-lote');
 const dialogIniciar = document.getElementById('dialog-iniciar');
 const dialogCerrar = document.getElementById('dialog-cerrar');
 let closingTargetSiembra = null;
+
+function openNuevoLoteDialog() {
+  const form = document.getElementById('form-nuevo-lote');
+  form.reset();
+  resetFormValidation(form);
+  document.getElementById('nuevo-lote-error-text').textContent =
+    'Ingresa un nombre válido y que no esté duplicado.';
+  dialogNuevoLote.showModal();
+}
 
 function openIniciarDialog(lote) {
   const form = document.getElementById('form-iniciar-siembra');
@@ -1344,6 +1436,9 @@ function setupDialogs() {
     }
   }
 
+  dialogNuevoLote.addEventListener('close', () => {
+    dialogNuevoLote.returnValue = '';
+  });
   dialogIniciar.addEventListener('close', () => {
     dialogIniciar.returnValue = '';
   });
@@ -1352,6 +1447,8 @@ function setupDialogs() {
     closingTargetSiembra = null;
   });
 
+  document.getElementById('btn-cancelar-nuevo-lote').addEventListener('click', () => dialogNuevoLote.close('cancel'));
+  document.getElementById('btn-x-nuevo-lote').addEventListener('click', () => dialogNuevoLote.close('cancel'));
   document.getElementById('btn-cancelar-iniciar').addEventListener('click', () => dialogIniciar.close('cancel'));
   document.getElementById('btn-x-iniciar').addEventListener('click', () => dialogIniciar.close('cancel'));
   document.getElementById('btn-cancelar-cerrar').addEventListener('click', () => dialogCerrar.close('cancel'));
@@ -1401,9 +1498,16 @@ function setupForms() {
   // Submit: Registrar Gasto
   const expenseForm = document.getElementById('expense-form');
   const submitGastoBtn = document.getElementById('btn-submit-gasto');
+  const loteErrorEl = document.getElementById('lote-error');
 
   expenseForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+
+    const activeLotes = getAllLotes().filter((lote) => Boolean(getActiveSiembraForLote(lote)));
+    const loteValid = Boolean(
+      state.selectedLoteForExpense && activeLotes.includes(state.selectedLoteForExpense)
+    );
+    loteErrorEl.hidden = loteValid;
 
     const parsedAmount = parseDecimalAmount(montoInput.value);
     if (Number.isNaN(parsedAmount)) {
@@ -1418,14 +1522,18 @@ function setupForms() {
       conceptoInput.setCustomValidity('');
     }
 
-    if (!expenseForm.checkValidity()) {
+    if (!loteValid || !expenseForm.checkValidity()) {
       const firstInvalid = expenseForm.querySelector(':invalid');
       expenseForm.querySelectorAll('input, select, textarea').forEach((el) => {
         if (!el.checkValidity()) {
           el.dispatchEvent(new Event('invalid', { cancelable: true }));
         }
       });
-      if (firstInvalid) firstInvalid.focus();
+      if (!loteValid) {
+        document.querySelector('#expense-lote-options [role="radio"]:not(:disabled)')?.focus();
+      } else if (firstInvalid) {
+        firstInvalid.focus();
+      }
       return;
     }
 
@@ -1444,9 +1552,10 @@ function setupForms() {
         monto: parsedAmount
       });
 
-      montoInput.value = '';
-      conceptoInput.value = '';
+      // Reset nativo del formulario para limpiar :user-invalid sin disparar falsos errores
+      expenseForm.reset();
       document.getElementById('gasto-fecha').value = getLocalTodayISO();
+      loteErrorEl.hidden = true;
       syncConceptChips();
       resetFormValidation(expenseForm);
 
@@ -1462,6 +1571,53 @@ function setupForms() {
     } finally {
       submitGastoBtn.disabled = false;
       submitGastoBtn.textContent = 'Guardar Gasto';
+    }
+  });
+
+  // Submit: Nuevo Lote
+  const formNuevoLote = document.getElementById('form-nuevo-lote');
+  const nuevoLoteInput = document.getElementById('nuevo-lote-nombre');
+  const nuevoLoteErrorText = document.getElementById('nuevo-lote-error-text');
+
+  nuevoLoteInput.addEventListener('input', () => {
+    nuevoLoteInput.setCustomValidity('');
+    nuevoLoteErrorText.textContent = 'Ingresa un nombre válido y que no esté duplicado.';
+  });
+
+  formNuevoLote.addEventListener('submit', (e) => {
+    e.preventDefault();
+
+    const cleanName = nuevoLoteInput.value.trim().replace(/\s+/g, ' ');
+    const duplicate = getAllLotes().some((l) => l.toLowerCase() === cleanName.toLowerCase());
+
+    if (!cleanName) {
+      nuevoLoteErrorText.textContent = 'Escribe el nombre del lote.';
+      nuevoLoteInput.setCustomValidity('Escribe el nombre del lote.');
+    } else if (duplicate) {
+      nuevoLoteErrorText.textContent = `Ya existe un lote llamado "${cleanName}".`;
+      nuevoLoteInput.setCustomValidity(`Ya existe un lote llamado "${cleanName}".`);
+    } else {
+      nuevoLoteInput.setCustomValidity('');
+    }
+
+    if (!formNuevoLote.checkValidity()) {
+      nuevoLoteInput.dispatchEvent(new Event('invalid', { cancelable: true }));
+      nuevoLoteInput.focus();
+      return;
+    }
+
+    try {
+      const createdName = addCustomLote(cleanName);
+      formNuevoLote.reset();
+      resetFormValidation(formNuevoLote);
+      dialogNuevoLote.close('confirm');
+      renderAll();
+      showToast(`Lote "${createdName}" agregado. Ya puedes iniciar una siembra.`);
+    } catch (err) {
+      nuevoLoteErrorText.textContent = err.message;
+      nuevoLoteInput.setCustomValidity(err.message);
+      nuevoLoteInput.dispatchEvent(new Event('invalid', { cancelable: true }));
+      nuevoLoteInput.focus();
     }
   });
 
@@ -1504,6 +1660,8 @@ function setupForms() {
     try {
       const result = await iniciarSiembra({ lote, campana, fecha_inicio });
       state.selectedLoteForExpense = lote;
+      formIniciar.reset();
+      resetFormValidation(formIniciar);
       dialogIniciar.close('confirm');
       updateConnectivityUI();
       renderAll();
@@ -1561,6 +1719,8 @@ function setupForms() {
 
     try {
       const result = await cerrarSiembra({ siembraId, fecha_cierre });
+      formCerrar.reset();
+      resetFormValidation(formCerrar);
       dialogCerrar.close('confirm');
       updateConnectivityUI();
       renderAll();
@@ -1591,6 +1751,7 @@ function registerServiceWorker() {
 
 function initApp() {
   loadLocalStorage();
+  hideErrorBanner();
 
   // Fecha de hoy por defecto en el formulario
   document.getElementById('gasto-fecha').value = getLocalTodayISO();
@@ -1599,6 +1760,7 @@ function initApp() {
   setupDialogs();
   setupForms();
 
+  document.getElementById('btn-nuevo-lote').addEventListener('click', openNuevoLoteDialog);
   document.getElementById('nav-btn-inicio').addEventListener('click', () => switchTab('inicio'));
   document.getElementById('nav-btn-historial').addEventListener('click', () => switchTab('historial'));
   document.getElementById('btn-sync-header').addEventListener('click', () => syncAndRefresh({ showFeedback: true }));

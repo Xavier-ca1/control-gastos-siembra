@@ -12,9 +12,9 @@
   <title>Control de Gastos de Siembra</title>
 
   <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-192.png">
-  <link rel="stylesheet" href="./styles.css">
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -114,9 +114,18 @@
         </p>
       </article>
 
-      <!-- Estado independiente de Lote 1, Lote 2 y Lote 3 -->
+      <!-- Estado independiente de Lotes -->
       <section aria-labelledby="heading-lotes" class="space-y-3">
-        <h2 id="heading-lotes" class="text-base font-bold text-gray-900">Estado por Lote</h2>
+        <div class="flex items-center justify-between gap-2">
+          <h2 id="heading-lotes" class="text-base font-bold text-gray-900">Estado por Lote</h2>
+          <button
+            id="btn-nuevo-lote"
+            type="button"
+            class="px-3.5 py-2 rounded-xl border border-green-700 bg-green-50 hover:bg-green-100 text-green-900 text-xs font-bold transition-colors"
+          >
+            + Nuevo Lote
+          </button>
+        </div>
         <div id="lotes-cards" class="grid grid-cols-1 gap-3"></div>
       </section>
 
@@ -129,7 +138,7 @@
 
         <div id="no-active-lotes-notice" hidden class="rounded-xl bg-stone-50 border border-dashed border-stone-300 p-4 text-center space-y-1.5">
           <p class="text-sm font-semibold text-gray-800">No hay siembras activas</p>
-          <p class="text-xs text-gray-600">Inicia una siembra en Lote 1, Lote 2 o Lote 3 arriba para poder registrar gastos.</p>
+          <p class="text-xs text-gray-600">Inicia una siembra en alguno de tus lotes arriba para poder registrar gastos.</p>
         </div>
 
         <form id="expense-form" novalidate class="space-y-4">
@@ -137,8 +146,8 @@
             <legend class="text-sm font-semibold text-gray-800">
               Lote <span aria-hidden="true" class="text-red-600">*</span>
             </legend>
-            <div id="expense-lote-options" class="grid grid-cols-3 gap-2"></div>
-            <div id="lote-error" class="error-msg" role="status">
+            <div id="expense-lote-options" role="radiogroup" aria-label="Seleccionar lote activo" class="flex flex-wrap gap-2"></div>
+            <div id="lote-error" hidden class="text-sm font-medium text-red-700 mt-1.5" role="status">
               <span role="img" aria-label="Error">⚠️</span> Selecciona un lote con siembra activa.
             </div>
           </fieldset>
@@ -252,7 +261,7 @@
       <search class="rounded-2xl bg-white border border-stone-200 p-4 shadow-sm space-y-4">
         <fieldset class="space-y-2">
           <legend class="text-xs font-bold uppercase tracking-wider text-gray-600">Filtrar por Lote</legend>
-          <div id="filter-lote-group" class="grid grid-cols-4 gap-2"></div>
+          <div id="filter-lote-group" class="flex flex-wrap gap-2"></div>
         </fieldset>
 
         <fieldset class="space-y-2">
@@ -314,6 +323,55 @@
       </button>
     </div>
   </nav>
+
+  <!-- Modal: Nuevo Lote -->
+  <dialog id="dialog-nuevo-lote" closedby="any" aria-labelledby="dialog-nuevo-lote-title">
+    <div class="p-5 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 id="dialog-nuevo-lote-title" class="text-lg font-bold text-gray-900">Crear Nuevo Lote</h1>
+          <p class="text-xs text-gray-600 mt-0.5">Agrega una parcela o sector para gestionar sus siembras.</p>
+        </div>
+        <button id="btn-x-nuevo-lote" type="button" aria-label="Cerrar ventana" class="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 flex items-center justify-center">
+          <span aria-hidden="true" class="text-xl leading-none">&times;</span>
+        </button>
+      </div>
+
+      <form id="form-nuevo-lote" novalidate class="space-y-4">
+        <div>
+          <label for="nuevo-lote-nombre" class="block text-sm font-semibold text-gray-800 mb-1">
+            Nombre del lote <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          <span id="nuevo-lote-hint" class="block text-xs text-gray-500 mb-1.5">Ej. Lote 4, Parcela Norte o Sector El Río</span>
+          <input
+            id="nuevo-lote-nombre"
+            name="nuevo_lote"
+            type="text"
+            required
+            autofocus
+            maxlength="40"
+            enterkeyhint="done"
+            aria-describedby="nuevo-lote-hint"
+            data-error="nuevo-lote-error"
+            placeholder="Nombre del nuevo lote"
+            class="w-full rounded-xl border border-gray-400 px-3.5 py-2.5 text-base text-gray-900"
+          >
+          <div id="nuevo-lote-error" class="error-msg">
+            <span role="img" aria-label="Error">⚠️</span> <span id="nuevo-lote-error-text">Ingresa un nombre válido y que no esté duplicado.</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2">
+          <button id="btn-cancelar-nuevo-lote" type="button" class="px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-gray-700 font-semibold text-sm hover:bg-gray-50">
+            Cancelar
+          </button>
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-sm">
+            Crear Lote
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
 
   <!-- Modal: Iniciar Siembra -->
   <dialog id="dialog-iniciar" closedby="any" aria-labelledby="dialog-iniciar-title">
